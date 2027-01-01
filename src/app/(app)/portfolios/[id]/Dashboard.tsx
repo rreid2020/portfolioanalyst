@@ -10,6 +10,7 @@ import {
   AccountsView, AllocationView, ALLOCATION_VIEWS, AnalyticsSkeleton, DividendsView, GainLossView, PerformanceView, PositionsView,
 } from "./views";
 import { Analyst, type SavedAnalysis } from "./Analyst";
+import { Optimizer } from "./Optimizer";
 import { PriceFreshness } from "./PriceFreshness";
 import { Rebalancer, type RebalanceOptions } from "./Rebalancer";
 
@@ -19,6 +20,7 @@ const TABS = [
   { key: "accounts", label: "Accounts" },
   { key: "performance", label: "Performance & risk" },
   { key: "dividends", label: "Dividends" },
+  { key: "optimize", label: "Optimize" },
   { key: "rebalance", label: "Rebalance" },
   { key: "positions", label: "Positions" },
   { key: "analyst", label: "Analyst" },
@@ -30,7 +32,7 @@ const ANALYTICS_TABS: Tab[] = ["accounts", "performance", "dividends"];
 export type Portfolio = { id: number | null; name: string; updatedAt: string; holdings: Holding[]; combined?: number };
 export type Search = { tab?: string; base?: string; view?: string; period?: string; benchmark?: string; lines?: string; rebalance?: string };
 
-/** The Rebalance tab's settings, passed to the Analyst tab in the URL; anything malformed is ignored. */
+/** Rebalance settings in the URL: from the Optimize tab to Rebalance, or from there to the Analyst; anything malformed is ignored. */
 function rebalanceFrom(raw: string | undefined): RebalanceOptions | null {
   if (!raw) return null;
   try {
@@ -187,7 +189,10 @@ async function DashboardBody({ portfolio, search, analysis, base, tab, view, edi
               <PositionsWithTrends figures={figures} />
             </Suspense>
           )}
-          {tab === "rebalance" && <Rebalancer holdings={portfolio.holdings} base={base} analystPath={href({ tab: "analyst" })} />}
+          {tab === "optimize" && <Optimizer holdings={portfolio.holdings} base={base} rebalancePath={href({ tab: "rebalance" })} />}
+          {tab === "rebalance" && (
+            <Rebalancer holdings={portfolio.holdings} base={base} analystPath={href({ tab: "analyst" })} initial={rebalanceFrom(search.rebalance)} />
+          )}
           {tab === "analyst" && (
             <Analyst portfolioId={portfolio.id} base={base} period={period} benchmark={benchmark} saved={analysis}
               rebalance={rebalanceFrom(search.rebalance)} withoutRebalance={href({ tab: "analyst" })} />

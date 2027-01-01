@@ -28,15 +28,20 @@ export type RebalanceOptions = { groupBy: GroupBy; scope: string; cash: number; 
 let counter = 0;
 const key = () => `t${++counter}`;
 
-/** `analystPath` is the Analyst tab's URL; the plan's settings ride along in its `rebalance` parameter. */
-export function Rebalancer({ holdings, base, analystPath }: { holdings: Holding[]; base: string; analystPath: string }) {
+/**
+ * `analystPath` is the Analyst tab's URL; the plan's settings ride along in its `rebalance` parameter.
+ * `initial` is a plan to start from, sent the same way by the Optimize tab.
+ */
+export function Rebalancer({ holdings, base, analystPath, initial = null }: { holdings: Holding[]; base: string; analystPath: string; initial?: RebalanceOptions | null }) {
   const balanceNames = new Set(holdings.filter((h) => h.balance != null).map((h) => h.ticker));
-  const [groupBy, setGroupBy] = useState<GroupBy>("Holding");
-  const [scope, setScope] = useState(ALL_ACCOUNTS);
-  const [cash, setCash] = useState("");
-  const [buyOnly, setBuyOnly] = useState(false);
-  const [fractional, setFractional] = useState(true);
-  const [targets, setTargets] = useState<Target[] | null>(null); // null: start from the current weights
+  const [groupBy, setGroupBy] = useState<GroupBy>(initial?.groupBy ?? "Holding");
+  const [scope, setScope] = useState(initial?.scope ?? ALL_ACCOUNTS);
+  const [cash, setCash] = useState(initial?.cash ? String(initial.cash) : "");
+  const [buyOnly, setBuyOnly] = useState(initial?.buyOnly ?? false);
+  const [fractional, setFractional] = useState(initial?.fractional ?? true);
+  const [targets, setTargets] = useState<Target[] | null>(null); // null: start from `sent`, or the current weights
+  const [sent, setSent] = useState(initial?.targets ?? null);
+  const [fromOptimizer, setFromOptimizer] = useState(initial != null);
   const [result, setResult] = useState<Response | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -45,7 +50,7 @@ export function Rebalancer({ holdings, base, analystPath }: { holdings: Holding[
   const cashValue = Math.max(Number(cash.replace(/[,$\s]/g, "")) || 0, 0);
   const targetMap = targets
     ? Object.fromEntries(targets.filter((t) => t.group.trim()).map((t) => [groupBy === "Holding" ? t.group.trim().toUpperCase() : t.group, Number(t.target) || 0]))
-    : null;
+    : sent;
   const options: RebalanceOptions = { groupBy, scope, cash: cashValue, buyOnly, fractional, targets: targetMap ?? {} };
   const signature = JSON.stringify({ groupBy, scope, cashValue, buyOnly, fractional, targetMap });
 
@@ -64,13 +69,17 @@ export function Rebalancer({ holdings, base, analystPath }: { holdings: Holding[
         if (!res.ok) throw new Error(typeof json?.detail === "string" ? json.detail : `The plan failed (${res.status}).`);
         setResult(json);
         setError(null);
-        if (!targetMap) setTargets(json.current.map((c: { group: string; currentPct: number }) => ({ key: key(), group: c.group, currentPct: c.currentPct, target: String(c.currentPct) })));
+        if (!targets) {
+          const asked = new Map(Object.entries(sent ?? {}).map(([g, t]) => [g.toUpperCase(), t]));
+          setTargets((json as Response).current.map((c) => ({ key: key(), group: c.group, currentPct: c.currentPct, target: String(asked.get(c.group.toUpperCase()) ?? c.currentPct) })));
+          setSent(null);
+        }
       } catch (e) {
         if (id === request.current) setError(e instanceof Error ? e.message : String(e));
       } finally {
         if (id === request.current) setLoading(false);
       }
-    }, targetMap ? DEBOUNCE_MS : 0);
+    }, targets ? DEBOUNCE_MS : 0);
     return () => clearTimeout(timer);
     // signature covers every input; holdings and base change only with a new page
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -79,7 +88,13 @@ export function Rebalancer({ holdings, base, analystPath }: { holdings: Holding[
   function regroup(next: { groupBy?: GroupBy; scope?: string }) {
     if (next.groupBy) setGroupBy(next.groupBy);
     if (next.scope) setScope(next.scope);
+    reset();
+  }
+
+  function reset() {
     setTargets(null);
+    setSent(null);
+    setFromOptimizer(false);
   }
 
   const edit = (k: string, field: "group" | "target", value: string) => setTargets((ts) => ts && ts.map((t) => (t.key === k ? { ...t, [field]: value } : t)));
@@ -130,7 +145,7 @@ export function Rebalancer({ holdings, base, analystPath }: { holdings: Holding[
       <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <Card title="Targets" action={loading ? <span className="text-xs text-slate-500">Updating…</span> : undefined}>
           <p className="px-4 pt-3 text-xs text-slate-500">
-            Targets start at your current weights. Change them{groupBy === "Holding" ? ", or add a row for a holding you don't own yet" : ""}; they&rsquo;re scaled to 100% if they don&rsquo;t add up.
+            {fromOptimizer ? "These targets came from the Optimize tab. Change them" : "Targets start at your current weights. Change them"}{groupBy === "Holding" ? ", or add a row for a holding you don't own yet" : ""}; they&rsquo;re scaled to 100% if they don&rsquo;t add up.
           </p>
           {targets ? (
             <DataTable
@@ -172,7 +187,7 @@ export function Rebalancer({ holdings, base, analystPath }: { holdings: Holding[
               {groupBy === "Holding" ? (
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => setTargets((ts) => [...(ts ?? []), { key: key(), group: "", currentPct: null, target: "" }])}>+ Add holding</button>
               ) : <span />}
-              <button type="button" className="text-xs font-medium text-brand-600 hover:underline" onClick={() => setTargets(null)}>Reset to current</button>
+              <button type="button" className="text-xs font-medium text-brand-600 hover:underline" onClick={reset}>Reset to current</button>
             </div>
           )}
         </Card>

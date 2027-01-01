@@ -119,6 +119,7 @@ export const GUIDE_STEPS: GuideStepDef[] = [
     key: "rebalance", group: "Monthly review", title: "Plan a rebalance", optional: true, monthly: true, href: (f) => view(f, "rebalance"), openLabel: "Open rebalance", confirmable: "Plan reviewed",
     why: "Shows the trades that bring your holdings, sectors or currencies back to target, using new cash first if you like. Nothing is ever traded from here.",
     how: () => [
+      "Want a starting point? The **Optimize** tab suggests a mix for the goal you pick; **See the trades** brings it here as targets.",
       "On the **Rebalance** tab, set targets (they start at today's weights), choose one account to get trades you can place there, and add any **new cash**.",
       "Optionally click **Ask the analyst about this plan** for a second opinion before trading at your broker.",
     ],

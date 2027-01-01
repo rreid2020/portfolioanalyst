@@ -30,6 +30,7 @@ import brokerage_store  # noqa: E402
 import brokerage_sync  # noqa: E402
 import clerk_auth  # noqa: E402
 import db  # noqa: E402
+import optimizer  # noqa: E402
 import portfolio_analytics  # noqa: E402
 import portfolio_metrics  # noqa: E402
 import portfolio_service  # noqa: E402
@@ -49,6 +50,8 @@ Benchmark = Literal[tuple(portfolio_analytics.BENCHMARKS)]
 Period = Literal[tuple(portfolio_analytics.PERIODS)]
 Lines = Literal[tuple(portfolio_analytics.LINE_GROUPS)]
 GroupBy = Literal[tuple(rebalance.GROUPINGS)]
+Goal = Literal[tuple(optimizer.GOALS)]
+OptimizerPeriod = Literal[optimizer.PERIODS]
 
 app = FastAPI(title="Portfolio by Axiom API", docs_url="/api/py/docs", redoc_url=None, openapi_url="/api/py/openapi.json")
 
@@ -128,6 +131,15 @@ class RebalanceOptions(BaseModel):
 
 class RebalanceIn(PortfolioIn, RebalanceOptions):
     pass
+
+
+class OptimizeIn(PortfolioIn):
+    scope: str = rebalance.ALL_ACCOUNTS
+    goal: Goal = "sharpe"
+    period: OptimizerPeriod = "3Y"
+    maxWeight: float = Field(25.0, gt=0, le=100)  # % of the optimized holdings
+    riskFree: float = Field(2.5, ge=-5, le=50)  # % a year
+    targetReturn: float | None = Field(None, ge=-100, le=1000)  # % a year, for the "target" goal
 
 
 class PromptIn(AnalyticsIn):
@@ -249,10 +261,14 @@ def analytics_for(figures, benchmark: str, period: str, lines: str | None = None
     return performance, dividends, hints
 
 
+def check_scope(figures, scope: str) -> None:
+    if scope != rebalance.ALL_ACCOUNTS and scope not in accounts_of(figures):
+        raise HTTPException(422, f"No holdings in account {scope!r}.")
+
+
 def plan_for(figures, options):
     """(current weights, Plan, unknown tickers) for the rebalance options."""
-    if options.scope != rebalance.ALL_ACCOUNTS and options.scope not in accounts_of(figures):
-        raise HTTPException(422, f"No holdings in account {options.scope!r}.")
+    check_scope(figures, options.scope)
     rows = portfolio_service.rebalance_rows(figures, options.groupBy, options.scope)
     exact = portfolio_service.current_weights(rows)
     if options.targets is None:  # start from the current weights, like the Streamlit targets table
@@ -291,6 +307,35 @@ def plan_json(p) -> dict:
         "totalSells": number(p.total_sells),
         "targetsScaledFrom": number(p.targets_scaled_from),
         "realizedGain": number(p.realized_gain),
+    }
+
+
+def risk_json(r) -> dict | None:
+    if r is None:
+        return None
+    return {
+        "expected": number(r.expected), "volatility": number(r.volatility), "sharpe": number(r.sharpe),
+        "maxDrawdown": number(r.max_drawdown), "valueAtRisk": number(r.value_at_risk),
+    }
+
+
+def optimization_json(o) -> dict:
+    return {
+        "goal": o.goal,
+        "period": o.period,
+        "start": day(o.start),
+        "end": day(o.end),
+        "maxWeight": o.cap,
+        "maxWeightRaised": o.cap_raised,
+        "rows": records(o.rows),
+        "current": risk_json(o.current),
+        "suggested": risk_json(o.suggested),
+        "frontier": [{"volatility": v, "expected": e} for v, e in o.frontier],
+        "returnRange": list(o.return_range),
+        "optimizedPct": o.share,
+        "kept": [{"ticker": t, "reason": why} for t, why in o.kept.items()],
+        "shortenedBy": {t: day(d) for t, d in o.shortened_by.items()},
+        "targets": o.targets,
     }
 
 
@@ -375,6 +420,24 @@ def rebalance_plan(body: RebalanceIn):
         "unknown": unknown,
         "plan": plan_json(p),
     }
+
+
+@private.post("/optimize")
+def optimize_mix(body: OptimizeIn):
+    """The mix of these holdings that best meets a goal, with its risk and the rebalancing targets for it."""
+    _, f = figures_for(body)
+    if f.positions.empty:
+        raise HTTPException(422, "None of the holdings has a live price.")
+    check_scope(f, body.scope)
+    if body.goal == "target" and body.targetReturn is None:
+        raise HTTPException(422, "Enter the return to aim for.")
+    try:
+        o = optimizer.optimize(
+            f, portfolio_service.load_history(f), body.goal, body.period, body.maxWeight, body.riskFree, body.targetReturn, body.scope,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"accounts": accounts_of(f), **optimization_json(o)}
 
 
 @private.post("/prompt")

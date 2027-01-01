@@ -16,6 +16,7 @@ const VIEWS = [
   { tab: "performance", label: "Performance & risk" },
   { tab: "accounts", label: "Accounts" },
   { tab: "dividends", label: "Dividends" },
+  { tab: "optimize", label: "Optimize" },
   { tab: "rebalance", label: "Rebalance" },
   { tab: "analyst", label: "Analyst" },
 ];
